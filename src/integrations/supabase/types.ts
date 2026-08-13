@@ -70,6 +70,7 @@ export type Database = {
           delivery_fee: number
           id: string
           items: Json
+          mpesa_checkout_request_id: string | null
           mpesa_phone: string
           mpesa_receipt: string | null
           order_number: string
@@ -89,6 +90,7 @@ export type Database = {
           delivery_fee: number
           id?: string
           items: Json
+          mpesa_checkout_request_id?: string | null
           mpesa_phone: string
           mpesa_receipt?: string | null
           order_number: string
@@ -108,6 +110,7 @@ export type Database = {
           delivery_fee?: number
           id?: string
           items?: Json
+          mpesa_checkout_request_id?: string | null
           mpesa_phone?: string
           mpesa_receipt?: string | null
           order_number?: string
