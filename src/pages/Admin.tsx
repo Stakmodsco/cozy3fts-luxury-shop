@@ -65,6 +65,8 @@ export default function Admin() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [signingIn, setSigningIn] = useState(false);
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [claiming, setClaiming] = useState(false);
   const [activeTab, setActiveTab] = useState<"orders" | "messages" | "products">("products");
   const [orders, setOrders] = useState<Order[]>([]);
   const [messages, setMessages] = useState<ContactMessage[]>([]);
@@ -97,10 +99,33 @@ export default function Admin() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setSigningIn(true);
+    if (mode === "signup") {
+      const { error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: { emailRedirectTo: `${window.location.origin}/admin` },
+      });
+      setSigningIn(false);
+      if (error) toast.error(error.message);
+      else toast.success("Account created. Sign in to continue.");
+      return;
+    }
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     setSigningIn(false);
     if (error) toast.error(error.message);
     else toast.success("Welcome back!");
+  };
+
+  const claimAdmin = async () => {
+    setClaiming(true);
+    const { data, error } = await supabase.rpc("claim_first_admin");
+    setClaiming(false);
+    if (error || data !== true) {
+      toast.error("Admin access is already assigned. Ask an existing admin to add you.");
+      return;
+    }
+    setIsAdmin(true);
+    toast.success("Admin access granted to this account.");
   };
 
   const handleLogout = async () => {
@@ -315,7 +340,9 @@ export default function Admin() {
     return (
       <div className="pt-24 md:pt-28 section-padding pb-20 min-h-screen flex items-center justify-center">
         <form onSubmit={handleLogin} className="w-full max-w-sm space-y-4">
-          <h1 className="font-display text-3xl tracking-display text-center mb-2">Staff Sign In</h1>
+          <h1 className="font-display text-3xl tracking-display text-center mb-2">
+            {mode === "signup" ? "Create Staff Account" : "Staff Sign In"}
+          </h1>
           <p className="text-xs text-muted-foreground text-center mb-4">
             Only approved staff accounts can access the dashboard.
           </p>
@@ -343,7 +370,14 @@ export default function Admin() {
             disabled={signingIn}
             className="w-full btn-neumorph-dark text-primary-foreground text-sm uppercase tracking-wide-caps font-medium py-3 rounded-lg disabled:opacity-50"
           >
-            {signingIn ? "Signing in…" : "Sign In"}
+            {signingIn ? "Please wait…" : mode === "signup" ? "Create Account" : "Sign In"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode(mode === "signup" ? "signin" : "signup")}
+            className="w-full text-xs text-muted-foreground hover:text-foreground underline"
+          >
+            {mode === "signup" ? "I already have an account" : "First time? Create a staff account"}
           </button>
         </form>
       </div>
@@ -365,9 +399,18 @@ export default function Admin() {
         <p className="text-sm text-muted-foreground max-w-sm">
           This account isn’t approved for the dashboard. Sign in with an admin account.
         </p>
-        <button onClick={handleLogout} className="btn-neumorph text-xs uppercase tracking-wide-caps px-5 py-2.5 rounded-lg">
-          Sign out
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            onClick={claimAdmin}
+            disabled={claiming}
+            className="btn-neumorph-dark text-primary-foreground text-xs uppercase tracking-wide-caps px-5 py-2.5 rounded-lg disabled:opacity-50"
+          >
+            {claiming ? "Checking…" : "Claim admin (first-time setup)"}
+          </button>
+          <button onClick={handleLogout} className="btn-neumorph text-xs uppercase tracking-wide-caps px-5 py-2.5 rounded-lg">
+            Sign out
+          </button>
+        </div>
       </div>
     );
   }
