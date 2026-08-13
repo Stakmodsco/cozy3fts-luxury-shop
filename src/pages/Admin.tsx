@@ -1,10 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { Mail, ShoppingCart, Package, Plus, Pencil, Trash2, X, GripVertical, Eye, EyeOff, Upload } from "lucide-react";
+import { Mail, ShoppingCart, Package, Plus, Pencil, Trash2, X, GripVertical, Eye, EyeOff, Upload, LogOut } from "lucide-react";
 
-const ADMIN_PASSWORD = "cozy3fts2025";
-const FN_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-products`;
+const ORDER_STATUSES = ["processing", "packed", "shipped", "delivered", "cancelled"] as const;
 
 interface ContactMessage {
   id: string;
