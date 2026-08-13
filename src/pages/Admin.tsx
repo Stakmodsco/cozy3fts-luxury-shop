@@ -382,14 +382,22 @@ export default function Admin() {
     <div className="pt-24 md:pt-28 section-padding pb-20 md:pb-32 min-h-screen">
       <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
         <h1 className="font-display text-3xl md:text-4xl tracking-display">Dashboard</h1>
-        {activeTab === "products" && (
+        <div className="flex items-center gap-2">
+          {activeTab === "products" && (
+            <button
+              onClick={() => setEditing({ ...emptyProduct, id: `prod-${Date.now()}` })}
+              className="inline-flex items-center gap-2 btn-neumorph-dark text-primary-foreground text-xs uppercase tracking-wide-caps px-4 py-2.5 rounded-lg"
+            >
+              <Plus className="w-4 h-4" /> New Product
+            </button>
+          )}
           <button
-            onClick={() => setEditing({ ...emptyProduct, id: `prod-${Date.now()}` })}
-            className="inline-flex items-center gap-2 btn-neumorph-dark text-primary-foreground text-xs uppercase tracking-wide-caps px-4 py-2.5 rounded-lg"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-2 btn-neumorph text-xs uppercase tracking-wide-caps px-4 py-2.5 rounded-lg"
           >
-            <Plus className="w-4 h-4" /> New Product
+            <LogOut className="w-4 h-4" /> Sign out
           </button>
-        )}
+        </div>
       </div>
 
       {/* Tabs */}
@@ -489,10 +497,24 @@ export default function Admin() {
                   </div>
                   <div className="flex items-center gap-3">
                     <span className={`text-xs px-2 py-1 rounded-full ${
-                      order.payment_status === "paid" ? "bg-green-500/10 text-green-600" : "bg-yellow-500/10 text-yellow-600"
+                      order.payment_status === "confirmed"
+                        ? "bg-green-500/10 text-green-600"
+                        : order.payment_status === "failed"
+                        ? "bg-destructive/10 text-destructive"
+                        : "bg-yellow-500/10 text-yellow-600"
                     }`}>
                       {order.payment_status}
                     </span>
+                    <select
+                      value={order.order_status}
+                      onChange={(e) => updateOrderStatus(order.id, e.target.value)}
+                      className="text-xs bg-card border border-border rounded-md px-2 py-1 focus:outline-none focus:border-foreground/40 capitalize"
+                      aria-label={`Status for order ${order.order_number}`}
+                    >
+                      {ORDER_STATUSES.map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
                     <span className="text-xs text-muted-foreground">
                       KSh {order.total.toLocaleString()}
                     </span>
@@ -521,6 +543,12 @@ export default function Admin() {
                   <span className="text-xs text-muted-foreground whitespace-nowrap">
                     {new Date(msg.created_at).toLocaleDateString()}
                   </span>
+                  <button
+                    onClick={() => markMessageRead(msg.id, !msg.read)}
+                    className="text-xs btn-neumorph px-3 py-1.5 rounded-md whitespace-nowrap"
+                  >
+                    {msg.read ? "Mark unread" : "Mark read"}
+                  </button>
                 </div>
               </div>
             ))
