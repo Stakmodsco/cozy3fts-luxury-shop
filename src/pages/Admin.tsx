@@ -60,8 +60,11 @@ const emptyProduct: ProductRow = {
 };
 
 export default function Admin() {
-  const [authenticated, setAuthenticated] = useState(false);
+  const [session, setSession] = useState<import("@supabase/supabase-js").Session | null>(null);
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [signingIn, setSigningIn] = useState(false);
   const [activeTab, setActiveTab] = useState<"orders" | "messages" | "products">("products");
   const [orders, setOrders] = useState<Order[]>([]);
   const [messages, setMessages] = useState<ContactMessage[]>([]);
@@ -74,65 +77,98 @@ export default function Admin() {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
 
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (password === ADMIN_PASSWORD) {
-      setAuthenticated(true);
-      toast.success("Welcome, Admin!");
-    } else {
-      toast.error("Incorrect password.");
-    }
-  };
+  // --- Auth: real staff sign-in + admin role check ---
+  useEffect(() => {
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    return () => sub.subscription.unsubscribe();
+  }, []);
 
   useEffect(() => {
-    if (!authenticated) return;
-    fetchData();
-  }, [authenticated, activeTab]);
+    if (!session?.user) {
+      setIsAdmin(null);
+      return;
+    }
+    supabase
+      .rpc("has_role", { _user_id: session.user.id, _role: "admin" })
+      .then(({ data, error }) => setIsAdmin(!error && data === true));
+  }, [session?.user?.id]);
 
-  const fetchData = async () => {
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSigningIn(true);
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    setSigningIn(false);
+    if (error) toast.error(error.message);
+    else toast.success("Welcome back!");
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setOrders([]);
+    setMessages([]);
+    setProducts([]);
+  };
+
+  const invokeFn = useCallback(
+    async (fn: "admin-products" | "admin-data", body: Record<string, unknown>) => {
+      const { data, error } = await supabase.functions.invoke(fn, { body });
+      if (error) {
+        const message = (data as { error?: string } | null)?.error || error.message;
+        throw new Error(message || "Request failed");
+      }
+      if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error);
+      return data as Record<string, unknown>;
+    },
+    []
+  );
+
+  const callAdminFn = (body: Record<string, unknown>) => invokeFn("admin-products", body);
+
+  const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      if (activeTab === "orders") {
-        const { data } = await supabase
-          .from("orders")
-          .select("*")
-          .order("created_at", { ascending: false })
-          .limit(100);
-        setOrders((data as Order[]) || []);
-      } else if (activeTab === "messages") {
-        const { data } = await supabase
-          .from("contact_messages")
-          .select("*")
-          .order("created_at", { ascending: false })
-          .limit(100);
-        setMessages((data as ContactMessage[]) || []);
-      } else {
-        const { data } = await supabase
+      const [{ data: productRows }, adminData] = await Promise.all([
+        supabase
           .from("products")
           .select("*")
           .order("display_order", { ascending: true })
-          .order("created_at", { ascending: true });
-        setProducts((data as ProductRow[]) || []);
-      }
-    } catch {
-      toast.error("Failed to load data.");
+          .order("created_at", { ascending: true }),
+        invokeFn("admin-data", { action: "list" }),
+      ]);
+      setProducts((productRows as ProductRow[]) || []);
+      setOrders(((adminData.orders as Order[]) || []));
+      setMessages(((adminData.messages as ContactMessage[]) || []));
+    } catch (err) {
+      toast.error((err as Error).message || "Failed to load data.");
     }
     setLoading(false);
+  }, [invokeFn]);
+
+  useEffect(() => {
+    if (isAdmin) fetchData();
+  }, [isAdmin, fetchData]);
+
+  const updateOrderStatus = async (id: string, status: string) => {
+    const previous = orders;
+    setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, order_status: status } : o)));
+    try {
+      await invokeFn("admin-data", { action: "update-order-status", id, status });
+      toast.success(`Order marked ${status}`);
+    } catch (err) {
+      setOrders(previous);
+      toast.error((err as Error).message);
+    }
   };
 
-  const callAdminFn = async (body: Record<string, unknown>) => {
-    const res = await fetch(FN_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-admin-password": ADMIN_PASSWORD,
-        apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-      },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Request failed");
-    return data;
+  const markMessageRead = async (id: string, read: boolean) => {
+    setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, read } : m)));
+    try {
+      await invokeFn("admin-data", { action: "mark-message", id, read });
+    } catch (err) {
+      setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, read: !read } : m)));
+      toast.error((err as Error).message);
+    }
   };
 
   const fileToBase64 = (file: File): Promise<string> =>
