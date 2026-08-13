@@ -205,6 +205,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      claim_first_admin: { Args: never; Returns: boolean }
       decrement_stock: { Args: { _items: Json }; Returns: undefined }
       has_role: {
         Args: {
