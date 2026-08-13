@@ -40,17 +40,14 @@ export default function OrderTracking() {
     setOrder(null);
 
     try {
-      const { data, error: queryError } = await supabase
-        .from("orders")
-        .select("*")
-        .eq("order_number", trackingId.trim().toUpperCase())
-        .eq("customer_phone", phone.trim())
-        .single();
+      const { data, error: queryError } = await supabase.functions.invoke("track-order", {
+        body: { orderNumber: trackingId.trim(), phone: phone.trim() },
+      });
 
-      if (queryError || !data) {
+      if (queryError || !data?.order) {
         setError("Order not found. Please check your order number and phone number.");
       } else {
-        setOrder(data as unknown as OrderData);
+        setOrder(data.order as OrderData);
       }
     } catch {
       setError("Something went wrong. Please try again.");

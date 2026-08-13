@@ -1,10 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { Mail, ShoppingCart, Package, Plus, Pencil, Trash2, X, GripVertical, Eye, EyeOff, Upload } from "lucide-react";
+import { Mail, ShoppingCart, Package, Plus, Pencil, Trash2, X, GripVertical, Eye, EyeOff, Upload, LogOut } from "lucide-react";
 
-const ADMIN_PASSWORD = "cozy3fts2025";
-const FN_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-products`;
+const ORDER_STATUSES = ["processing", "packed", "shipped", "delivered", "cancelled"] as const;
 
 interface ContactMessage {
   id: string;
@@ -61,8 +60,13 @@ const emptyProduct: ProductRow = {
 };
 
 export default function Admin() {
-  const [authenticated, setAuthenticated] = useState(false);
+  const [session, setSession] = useState<import("@supabase/supabase-js").Session | null>(null);
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [signingIn, setSigningIn] = useState(false);
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [claiming, setClaiming] = useState(false);
   const [activeTab, setActiveTab] = useState<"orders" | "messages" | "products">("products");
   const [orders, setOrders] = useState<Order[]>([]);
   const [messages, setMessages] = useState<ContactMessage[]>([]);
@@ -75,65 +79,121 @@ export default function Admin() {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
 
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (password === ADMIN_PASSWORD) {
-      setAuthenticated(true);
-      toast.success("Welcome, Admin!");
-    } else {
-      toast.error("Incorrect password.");
-    }
-  };
+  // --- Auth: real staff sign-in + admin role check ---
+  useEffect(() => {
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    return () => sub.subscription.unsubscribe();
+  }, []);
 
   useEffect(() => {
-    if (!authenticated) return;
-    fetchData();
-  }, [authenticated, activeTab]);
+    if (!session?.user) {
+      setIsAdmin(null);
+      return;
+    }
+    supabase
+      .rpc("has_role", { _user_id: session.user.id, _role: "admin" })
+      .then(({ data, error }) => setIsAdmin(!error && data === true));
+  }, [session?.user?.id]);
 
-  const fetchData = async () => {
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSigningIn(true);
+    if (mode === "signup") {
+      const { error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: { emailRedirectTo: `${window.location.origin}/admin` },
+      });
+      setSigningIn(false);
+      if (error) toast.error(error.message);
+      else toast.success("Account created. Sign in to continue.");
+      return;
+    }
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    setSigningIn(false);
+    if (error) toast.error(error.message);
+    else toast.success("Welcome back!");
+  };
+
+  const claimAdmin = async () => {
+    setClaiming(true);
+    const { data, error } = await supabase.rpc("claim_first_admin");
+    setClaiming(false);
+    if (error || data !== true) {
+      toast.error("Admin access is already assigned. Ask an existing admin to add you.");
+      return;
+    }
+    setIsAdmin(true);
+    toast.success("Admin access granted to this account.");
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setOrders([]);
+    setMessages([]);
+    setProducts([]);
+  };
+
+  const invokeFn = useCallback(
+    async (fn: "admin-products" | "admin-data", body: Record<string, unknown>) => {
+      const { data, error } = await supabase.functions.invoke(fn, { body });
+      if (error) {
+        const message = (data as { error?: string } | null)?.error || error.message;
+        throw new Error(message || "Request failed");
+      }
+      if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error);
+      return data as Record<string, unknown>;
+    },
+    []
+  );
+
+  const callAdminFn = (body: Record<string, unknown>) => invokeFn("admin-products", body);
+
+  const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      if (activeTab === "orders") {
-        const { data } = await supabase
-          .from("orders")
-          .select("*")
-          .order("created_at", { ascending: false })
-          .limit(100);
-        setOrders((data as Order[]) || []);
-      } else if (activeTab === "messages") {
-        const { data } = await supabase
-          .from("contact_messages")
-          .select("*")
-          .order("created_at", { ascending: false })
-          .limit(100);
-        setMessages((data as ContactMessage[]) || []);
-      } else {
-        const { data } = await supabase
+      const [{ data: productRows }, adminData] = await Promise.all([
+        supabase
           .from("products")
           .select("*")
           .order("display_order", { ascending: true })
-          .order("created_at", { ascending: true });
-        setProducts((data as ProductRow[]) || []);
-      }
-    } catch {
-      toast.error("Failed to load data.");
+          .order("created_at", { ascending: true }),
+        invokeFn("admin-data", { action: "list" }),
+      ]);
+      setProducts((productRows as ProductRow[]) || []);
+      setOrders(((adminData.orders as Order[]) || []));
+      setMessages(((adminData.messages as ContactMessage[]) || []));
+    } catch (err) {
+      toast.error((err as Error).message || "Failed to load data.");
     }
     setLoading(false);
+  }, [invokeFn]);
+
+  useEffect(() => {
+    if (isAdmin) fetchData();
+  }, [isAdmin, fetchData]);
+
+  const updateOrderStatus = async (id: string, status: string) => {
+    const previous = orders;
+    setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, order_status: status } : o)));
+    try {
+      await invokeFn("admin-data", { action: "update-order-status", id, status });
+      toast.success(`Order marked ${status}`);
+    } catch (err) {
+      setOrders(previous);
+      toast.error((err as Error).message);
+    }
   };
 
-  const callAdminFn = async (body: Record<string, unknown>) => {
-    const res = await fetch(FN_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-admin-password": ADMIN_PASSWORD,
-        apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-      },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Request failed");
-    return data;
+  const markMessageRead = async (id: string, read: boolean) => {
+    setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, read } : m)));
+    try {
+      await invokeFn("admin-data", { action: "mark-message", id, read });
+    } catch (err) {
+      setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, read: !read } : m)));
+      toast.error((err as Error).message);
+    }
   };
 
   const fileToBase64 = (file: File): Promise<string> =>
@@ -163,7 +223,7 @@ export default function Admin() {
         action: "upload",
         image: { base64, filename: file.name, contentType: file.type || "image/jpeg" },
       });
-      setEditing((p) => (p ? { ...p, image_url: data.url } : p));
+      setEditing((p) => (p ? { ...p, image_url: String(data.url) } : p));
       toast.success("Image uploaded");
     } catch (err) {
       toast.error((err as Error).message);
@@ -276,23 +336,81 @@ export default function Admin() {
     }
   };
 
-  if (!authenticated) {
+  if (!session) {
     return (
       <div className="pt-24 md:pt-28 section-padding pb-20 min-h-screen flex items-center justify-center">
         <form onSubmit={handleLogin} className="w-full max-w-sm space-y-4">
-          <h1 className="font-display text-3xl tracking-display text-center mb-6">Admin Access</h1>
+          <h1 className="font-display text-3xl tracking-display text-center mb-2">
+            {mode === "signup" ? "Create Staff Account" : "Staff Sign In"}
+          </h1>
+          <p className="text-xs text-muted-foreground text-center mb-4">
+            Only approved staff accounts can access the dashboard.
+          </p>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="Email"
+            autoComplete="username"
+            className="w-full bg-card text-foreground text-sm py-3 px-4 rounded-lg border border-border focus:outline-none focus:border-foreground/30 transition-colors"
+            autoFocus
+            required
+          />
           <input
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter admin password"
+            placeholder="Password"
+            autoComplete="current-password"
             className="w-full bg-card text-foreground text-sm py-3 px-4 rounded-lg border border-border focus:outline-none focus:border-foreground/30 transition-colors"
-            autoFocus
+            required
           />
-          <button type="submit" className="w-full btn-neumorph-dark text-primary-foreground text-sm uppercase tracking-wide-caps font-medium py-3 rounded-lg">
-            Enter
+          <button
+            type="submit"
+            disabled={signingIn}
+            className="w-full btn-neumorph-dark text-primary-foreground text-sm uppercase tracking-wide-caps font-medium py-3 rounded-lg disabled:opacity-50"
+          >
+            {signingIn ? "Please wait…" : mode === "signup" ? "Create Account" : "Sign In"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode(mode === "signup" ? "signin" : "signup")}
+            className="w-full text-xs text-muted-foreground hover:text-foreground underline"
+          >
+            {mode === "signup" ? "I already have an account" : "First time? Create a staff account"}
           </button>
         </form>
+      </div>
+    );
+  }
+
+  if (isAdmin === null) {
+    return (
+      <div className="pt-32 min-h-screen flex items-center justify-center">
+        <div className="w-6 h-6 border-2 border-foreground border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <div className="pt-24 md:pt-28 section-padding pb-20 min-h-screen flex flex-col items-center justify-center gap-4 text-center">
+        <h1 className="font-display text-3xl tracking-display">No Dashboard Access</h1>
+        <p className="text-sm text-muted-foreground max-w-sm">
+          This account isn’t approved for the dashboard. Sign in with an admin account.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            onClick={claimAdmin}
+            disabled={claiming}
+            className="btn-neumorph-dark text-primary-foreground text-xs uppercase tracking-wide-caps px-5 py-2.5 rounded-lg disabled:opacity-50"
+          >
+            {claiming ? "Checking…" : "Claim admin (first-time setup)"}
+          </button>
+          <button onClick={handleLogout} className="btn-neumorph text-xs uppercase tracking-wide-caps px-5 py-2.5 rounded-lg">
+            Sign out
+          </button>
+        </div>
       </div>
     );
   }
@@ -307,14 +425,22 @@ export default function Admin() {
     <div className="pt-24 md:pt-28 section-padding pb-20 md:pb-32 min-h-screen">
       <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
         <h1 className="font-display text-3xl md:text-4xl tracking-display">Dashboard</h1>
-        {activeTab === "products" && (
+        <div className="flex items-center gap-2">
+          {activeTab === "products" && (
+            <button
+              onClick={() => setEditing({ ...emptyProduct, id: `prod-${Date.now()}` })}
+              className="inline-flex items-center gap-2 btn-neumorph-dark text-primary-foreground text-xs uppercase tracking-wide-caps px-4 py-2.5 rounded-lg"
+            >
+              <Plus className="w-4 h-4" /> New Product
+            </button>
+          )}
           <button
-            onClick={() => setEditing({ ...emptyProduct, id: `prod-${Date.now()}` })}
-            className="inline-flex items-center gap-2 btn-neumorph-dark text-primary-foreground text-xs uppercase tracking-wide-caps px-4 py-2.5 rounded-lg"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-2 btn-neumorph text-xs uppercase tracking-wide-caps px-4 py-2.5 rounded-lg"
           >
-            <Plus className="w-4 h-4" /> New Product
+            <LogOut className="w-4 h-4" /> Sign out
           </button>
-        )}
+        </div>
       </div>
 
       {/* Tabs */}
@@ -414,10 +540,24 @@ export default function Admin() {
                   </div>
                   <div className="flex items-center gap-3">
                     <span className={`text-xs px-2 py-1 rounded-full ${
-                      order.payment_status === "paid" ? "bg-green-500/10 text-green-600" : "bg-yellow-500/10 text-yellow-600"
+                      order.payment_status === "confirmed"
+                        ? "bg-green-500/10 text-green-600"
+                        : order.payment_status === "failed"
+                        ? "bg-destructive/10 text-destructive"
+                        : "bg-yellow-500/10 text-yellow-600"
                     }`}>
                       {order.payment_status}
                     </span>
+                    <select
+                      value={order.order_status}
+                      onChange={(e) => updateOrderStatus(order.id, e.target.value)}
+                      className="text-xs bg-card border border-border rounded-md px-2 py-1 focus:outline-none focus:border-foreground/40 capitalize"
+                      aria-label={`Status for order ${order.order_number}`}
+                    >
+                      {ORDER_STATUSES.map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
                     <span className="text-xs text-muted-foreground">
                       KSh {order.total.toLocaleString()}
                     </span>
@@ -446,6 +586,12 @@ export default function Admin() {
                   <span className="text-xs text-muted-foreground whitespace-nowrap">
                     {new Date(msg.created_at).toLocaleDateString()}
                   </span>
+                  <button
+                    onClick={() => markMessageRead(msg.id, !msg.read)}
+                    className="text-xs btn-neumorph px-3 py-1.5 rounded-md whitespace-nowrap"
+                  >
+                    {msg.read ? "Mark unread" : "Mark read"}
+                  </button>
                 </div>
               </div>
             ))

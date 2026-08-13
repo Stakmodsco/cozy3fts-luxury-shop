@@ -13,6 +13,7 @@ export default function Checkout() {
   const navigate = useNavigate();
   const [step, setStep] = useState<"details" | "payment" | "success">("details");
   const [loading, setLoading] = useState(false);
+  const [statusNote, setStatusNote] = useState("");
   const [orderResult, setOrderResult] = useState<{ order_number: string; mpesa_receipt: string; total: number } | null>(null);
 
   const [form, setForm] = useState({
@@ -45,6 +46,16 @@ export default function Checkout() {
 
   const handleMpesaPayment = async () => {
     setLoading(true);
+    setStatusNote("");
+    const orderItems = items.map((i) => ({
+      productId: i.product.id,
+      name: i.product.name,
+      size: i.size,
+      qty: i.quantity,
+      quantity: i.quantity,
+      price: i.product.price,
+      image: i.product.image,
+    }));
     try {
       const { data, error } = await supabase.functions.invoke("create-order", {
         body: {
@@ -53,13 +64,7 @@ export default function Checkout() {
           customerPhone: form.phone,
           deliveryAddress: form.address,
           city: form.city,
-          items: items.map((i) => ({
-            name: i.product.name,
-            size: i.size,
-            qty: i.quantity,
-            price: i.product.price,
-            image: i.product.image,
-          })),
+          items: orderItems,
           subtotal: totalPrice,
           deliveryFee,
           total: grandTotal,
@@ -70,17 +75,59 @@ export default function Checkout() {
       if (error) throw error;
 
       const order = data.order;
-      setOrderResult({
-        order_number: order.order_number,
-        mpesa_receipt: order.mpesa_receipt || "",
-        total: order.total,
-      });
+      const phoneUsed = form.mpesaPhone || form.phone;
+
+      if (data.paymentPending) {
+        setStatusNote("Check your phone and enter your M-Pesa PIN to approve the payment…");
+        toast.info("M-Pesa request sent. Enter your PIN on your phone.");
+
+        // Poll for confirmation for up to ~90 seconds.
+        let confirmed: { payment_status: string; mpesa_receipt: string | null } | null = null;
+        for (let attempt = 0; attempt < 30; attempt++) {
+          await new Promise((r) => setTimeout(r, 3000));
+          const { data: tracked } = await supabase.functions.invoke("track-order", {
+            body: { orderNumber: order.order_number, phone: phoneUsed },
+          });
+          const status = tracked?.order?.payment_status;
+          if (status === "confirmed") {
+            confirmed = tracked.order;
+            break;
+          }
+          if (status === "failed") {
+            setStatusNote("");
+            toast.error("Payment was cancelled or failed. You can try again.");
+            return;
+          }
+        }
+
+        if (!confirmed) {
+          setStatusNote("");
+          toast.error(
+            `We haven't received confirmation yet. Track order ${order.order_number} to check its status.`
+          );
+          return;
+        }
+
+        setOrderResult({
+          order_number: order.order_number,
+          mpesa_receipt: confirmed.mpesa_receipt || "",
+          total: order.total,
+        });
+      } else {
+        setOrderResult({
+          order_number: order.order_number,
+          mpesa_receipt: order.mpesa_receipt || "",
+          total: order.total,
+        });
+      }
+
+      setStatusNote("");
       clearCart();
       setStep("success");
       toast.success("Payment received! Order confirmed.");
     } catch (err) {
       console.error("Payment error:", err);
-      toast.error("Payment failed. Please try again.");
+      toast.error((err as Error).message || "Payment failed. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -221,6 +268,12 @@ export default function Checkout() {
                   `Pay ${formatPrice(grandTotal)} with M-Pesa`
                 )}
               </button>
+
+              {statusNote && (
+                <p className="text-xs text-muted-foreground text-center" role="status" aria-live="polite">
+                  {statusNote}
+                </p>
+              )}
             </div>
           )}
 
