@@ -268,6 +268,12 @@ export default function Checkout() {
                   `Pay ${formatPrice(grandTotal)} with M-Pesa`
                 )}
               </button>
+
+              {statusNote && (
+                <p className="text-xs text-muted-foreground text-center" role="status" aria-live="polite">
+                  {statusNote}
+                </p>
+              )}
             </div>
           )}
 
