@@ -198,7 +198,7 @@ export default function Admin() {
         action: "upload",
         image: { base64, filename: file.name, contentType: file.type || "image/jpeg" },
       });
-      setEditing((p) => (p ? { ...p, image_url: data.url } : p));
+      setEditing((p) => (p ? { ...p, image_url: String(data.url) } : p));
       toast.success("Image uploaded");
     } catch (err) {
       toast.error((err as Error).message);
@@ -311,23 +311,63 @@ export default function Admin() {
     }
   };
 
-  if (!authenticated) {
+  if (!session) {
     return (
       <div className="pt-24 md:pt-28 section-padding pb-20 min-h-screen flex items-center justify-center">
         <form onSubmit={handleLogin} className="w-full max-w-sm space-y-4">
-          <h1 className="font-display text-3xl tracking-display text-center mb-6">Admin Access</h1>
+          <h1 className="font-display text-3xl tracking-display text-center mb-2">Staff Sign In</h1>
+          <p className="text-xs text-muted-foreground text-center mb-4">
+            Only approved staff accounts can access the dashboard.
+          </p>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="Email"
+            autoComplete="username"
+            className="w-full bg-card text-foreground text-sm py-3 px-4 rounded-lg border border-border focus:outline-none focus:border-foreground/30 transition-colors"
+            autoFocus
+            required
+          />
           <input
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter admin password"
+            placeholder="Password"
+            autoComplete="current-password"
             className="w-full bg-card text-foreground text-sm py-3 px-4 rounded-lg border border-border focus:outline-none focus:border-foreground/30 transition-colors"
-            autoFocus
+            required
           />
-          <button type="submit" className="w-full btn-neumorph-dark text-primary-foreground text-sm uppercase tracking-wide-caps font-medium py-3 rounded-lg">
-            Enter
+          <button
+            type="submit"
+            disabled={signingIn}
+            className="w-full btn-neumorph-dark text-primary-foreground text-sm uppercase tracking-wide-caps font-medium py-3 rounded-lg disabled:opacity-50"
+          >
+            {signingIn ? "Signing in…" : "Sign In"}
           </button>
         </form>
+      </div>
+    );
+  }
+
+  if (isAdmin === null) {
+    return (
+      <div className="pt-32 min-h-screen flex items-center justify-center">
+        <div className="w-6 h-6 border-2 border-foreground border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <div className="pt-24 md:pt-28 section-padding pb-20 min-h-screen flex flex-col items-center justify-center gap-4 text-center">
+        <h1 className="font-display text-3xl tracking-display">No Dashboard Access</h1>
+        <p className="text-sm text-muted-foreground max-w-sm">
+          This account isn’t approved for the dashboard. Sign in with an admin account.
+        </p>
+        <button onClick={handleLogout} className="btn-neumorph text-xs uppercase tracking-wide-caps px-5 py-2.5 rounded-lg">
+          Sign out
+        </button>
       </div>
     );
   }
